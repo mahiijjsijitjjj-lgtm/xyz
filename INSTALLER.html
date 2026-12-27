@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AUREX Hub — Supabase Publisher Installer</title>
+<style>
+:root{color-scheme:dark;--bg:#090909;--panel:#151515;--line:#ffffff20;--gold:#facc15;--muted:#a1a1aa}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 15% 10%,#333 0,transparent 35%),linear-gradient(135deg,#050505,#181818);color:#f5f5f5;font:15px system-ui,-apple-system,sans-serif;padding:22px}
+main{max-width:760px;margin:0 auto}.card{background:#111e;border:1px solid var(--line);border-radius:24px;padding:24px;backdrop-filter:blur(16px);box-shadow:0 20px 70px #0008}h1{font-size:clamp(24px,5vw,34px);margin:0 0 8px}p{color:#d4d4d8;line-height:1.65}.muted{color:var(--muted);font-size:13px}.step{display:flex;gap:12px;align-items:flex-start;margin:17px 0}.num{width:28px;height:28px;flex:0 0 28px;border-radius:50%;display:grid;place-items:center;background:var(--gold);color:#090909;font-weight:900}.file{display:block;border:1px dashed #ffffff55;background:#ffffff08;border-radius:16px;padding:18px;margin:18px 0}.file input{width:100%;margin-top:10px}button{width:100%;border:0;border-radius:999px;background:var(--gold);color:#090909;font-weight:800;padding:14px 18px;font-size:15px;cursor:pointer}button:disabled{opacity:.4;cursor:not-allowed}.status{margin-top:16px;border-radius:14px;padding:13px;background:#ffffff0d;border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}.ok{border-color:#22c55e66;color:#bbf7d0}.err{border-color:#ef444466;color:#fecaca}.warn{font-size:12px;color:#fcd34d;margin-top:16px}.small{font-size:12px;color:#a1a1aa}
+</style>
+</head>
+<body>
+<main>
+<div class="card">
+<h1>AUREX Hub <span style="color:#facc15">Publisher Setup</span></h1>
+<p>เครื่องมือเพิ่มระบบ Script Hub สาธารณะให้ไฟล์เว็บ AUREX Hub เดิม โดยไม่แก้ไฟล์ต้นฉบับ และจะดาวน์โหลดไฟล์ใหม่ให้แทน</p>
+<div class="step"><span class="num">1</span><div>เลือกไฟล์ <b>index.html</b> เวอร์ชันปัจจุบันของเว็บ AUREX Hub (ไฟล์เดิมที่ดาวน์โหลดจาก Repository)</div></div>
+<label class="file">ไฟล์เว็บไซต์เดิม
+<input id="source" type="file" accept=".html,text/html">
+<div class="small" id="filename">ยังไม่ได้เลือกไฟล์</div>
+</label>
+<div class="step"><span class="num">2</span><div>กดปุ่มด้านล่าง เครื่องมือจะถอดรหัส wrapper เดิม แทรกระบบ Supabase Auth + รายการสคริปต์สาธารณะ แล้วเข้ารหัส wrapper กลับให้เอง</div></div>
+<button id="patch" disabled>สร้างไฟล์ index.supabase.html</button>
+<div id="status" class="status">รอเลือกไฟล์ index.html</div>
+<p class="warn">หมายเหตุ: เครื่องมือนี้ทำงานในเบราว์เซอร์ของคุณเท่านั้น ไม่ส่งไฟล์ขึ้นเซิร์ฟเวอร์ และไม่แก้ไขไฟล์ต้นฉบับ</p>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let sourceFile = null;
+$('source').addEventListener('change', e => {
+  sourceFile = e.target.files && e.target.files[0] || null;
+  $('filename').textContent = sourceFile ? sourceFile.name + ' (' + Math.ceil(sourceFile.size/1024) + ' KB)' : 'ยังไม่ได้เลือกไฟล์';
+  $('patch').disabled = !sourceFile;
+  $('status').className = 'status';
+  $('status').textContent = sourceFile ? 'พร้อมตรวจสอบไฟล์' : 'รอเลือกไฟล์ index.html';
+});
+function fail(message){ throw new Error(message); }
+function decodeBase64Utf8(value){
+  let binary;
+  try { binary = atob(value); } catch(e) { fail('พบข้อมูล Base64 ที่ไม่ถูกต้อง'); }
+  const bytes = new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
+function encodeBase64Utf8(value){
+  const bytes = new TextEncoder().encode(value);
+  let binary='';
+  for(let i=0;i<bytes.length;i+=0x8000) binary += String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return btoa(binary);
+}
+function unwrap(source){
+  let current=source.trim();
+  let rounds=0;
+  while(!/<!doctype\s+html/i.test(current) && rounds<5){
+    const match=current.match(/atob\(["']([A-Za-z0-9+/=]+)["']\)/);
+    if(!match) fail('ไม่พบ HTML หรือ Base64 wrapper ที่รองรับ กรุณาเลือก index.html เดิมจาก Repository');
+    current=decodeBase64Utf8(match[1]).trim();
+    rounds++;
+  }
+  if(!/<!doctype\s+html/i.test(current) || !current.includes('function renderScripts()') || !current.includes('id="admin-script-form"')){
+    fail('ไฟล์นี้ไม่ตรงกับโครงสร้าง AUREX Hub ที่รองรับ หรือถูกแก้ไขจากเวอร์ชันที่เครื่องมือนี้รู้จัก');
+  }
+  if(current.includes('AUREX_SUPABASE_PUBLISHER_PATCH_V1')) fail('ไฟล์นี้ติดตั้งระบบเผยแพร่แล้ว ไม่ต้องติดตั้งซ้ำ');
+  return current;
+}
+function replaceOnce(source,before,after,label){
+  const first=source.indexOf(before);
+  if(first<0) fail('ติดตั้งไม่สำเร็จ: ไม่พบจุดแทรก ' + label + ' ใน index.html');
+  if(source.indexOf(before,first+before.length)>=0) fail('ติดตั้งไม่สำเร็จ: พบจุดแทรกซ้ำ ' + label);
+  return source.slice(0,first)+after+source.slice(first+before.length);
+}
+function replaceCount(source,before,after,expected,label){
+  const count=source.split(before).length-1;
+  if(count!==expected) fail('ติดตั้งไม่สำเร็จ: จุดแทรก ' + label + ' ควรพบ ' + expected + ' จุด แต่พบ ' + count);
+  return source.split(before).join(after);
+}
+function patchHtml(source){
+  const patches = [];
+  let html=source;
+  html=replaceOnce(html,
+    '<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></scr'+'ipt>',
+    '<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></scr'+'ipt>\n<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></scr'+'ipt>',
+    'Supabase JS library');
+
+  html=replaceOnce(html,
+    'let state = loadState();\nlet loadingTimer = null;',
+`let state = loadState();
+state.user.loggedIn = false;
+state.user.isAdmin = false;
+state.user.authUserId = "";
+/* AUREX_SUPABASE_PUBLISHER_PATCH_V1 */
+const AUREX_SUPABASE_URL = "https://eyfghspwjxlgnchcoxkd.supabase.co";
+const AUREX_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_j9wIDsGYDQkend9y06uWKA_P_8kuCfH";
+const aurexSupabase = window.supabase.createClient(AUREX_SUPABASE_URL, AUREX_SUPABASE_PUBLISHABLE_KEY);
+let sharedScripts = [];
+function mapPublishedScript(row) {
+  return { id: "published_" + row.id, sharedId: row.id, name: row.name,
+    category: row.category || "All Scripts", version: row.version || "v1.0",
+    banner: row.banner || IMG_SCRIPT_BANNER,
+    descTh: row.description_th || row.description_en || "",
+    descEn: row.description_en || row.description_th || "",
+    code: row.code || "", author: row.author || "Creator", isPublished: true };
+}
+function getAllScripts() {
+  const merged = [...sharedScripts, ...state.scripts];
+  const seen = new Set();
+  return merged.filter(item => { if (!item || seen.has(item.id)) return false; seen.add(item.id); return true; });
+}
+async function loadSharedScripts(showMessage = false) {
+  try {
+    const { data, error } = await aurexSupabase.from("published_scripts")
+      .select("id,name,category,version,banner,description_th,description_en,code,author,created_at")
+      .order("created_at", { ascending: false }).limit(100);
+    if (error) throw error;
+    sharedScripts = (data || []).map(mapPublishedScript);
+    if (state.route === "scripts") render();
+    if (showMessage) showToast(state.lang === "th" ? "อัปเดตรายการสคริปต์แล้ว" : "Script list refreshed");
+  } catch (error) {
+    console.error("AUREX shared scripts:", error);
+    if (showMessage) showToast(state.lang === "th" ? "โหลดสคริปต์ส่วนกลางไม่สำเร็จ ตรวจสอบ SQL และ Supabase" : "Could not load shared scripts. Check Supabase setup.");
+  }
+}
+async function syncSupabaseUser(user) {
+  state.user.loggedIn = Boolean(user);
+  state.user.authUserId = user ? user.id : "";
+  state.user.username = user ? (user.email || "") : "";
+  if (user) {
+    state.user.nickname = (user.user_metadata && user.user_metadata.nickname) || (user.email || "Creator").split("@")[0];
+    try {
+      const { data, error } = await aurexSupabase.from("aurex_admins").select("user_id").eq("user_id", user.id).maybeSingle();
+      if (error) throw error;
+      state.user.isAdmin = Boolean(data);
+    } catch (error) {
+      console.error("AUREX admin lookup:", error);
+      state.user.isAdmin = false;
+    }
+  } else {
+    state.user.isAdmin = false;
+  }
+  if (!state.user.isAdmin && (state.route === "admin" || state.route === "vault")) state.route = "home";
+  saveState();
+  updateChrome();
+}
+async function refreshSupabaseAuth() {
+  try {
+    const { data, error } = await aurexSupabase.auth.getSession();
+    if (error) throw error;
+    await syncSupabaseUser(data.session ? data.session.user : null);
+    if (document.getElementById("app-main")) render();
+  } catch (error) {
+    console.error("AUREX auth startup:", error);
+    await syncSupabaseUser(null);
+    if (document.getElementById("app-main")) render();
+  }
+}
+aurexSupabase.auth.onAuthStateChange((_event, session) => {
+  setTimeout(() => { syncSupabaseUser(session ? session.user : null); }, 0);
+});
+let loadingTimer = null;`,
+    'Supabase client and shared data');
+
+  html=replaceOnce(html, '\${state.scripts.length}', '\${getAllScripts().length}', 'homepage shared script count');
+
+  html=replaceOnce(html,
+    `function isAdminUnlocked() {
+return Boolean(state.user.loggedIn) && (
+state.user.username.trim() === ADMIN_UNLOCK_NAME ||
+state.user.nickname.trim() === ADMIN_UNLOCK_NAME ||
+state.user.fullName.trim() === ADMIN_UNLOCK_NAME
+);
+}`,
+    `function isAdminUnlocked() {
+return Boolean(state.user.loggedIn && state.user.isAdmin && state.user.authUserId);
+}`,
+    'secure admin UI check');
+
+  html=replaceOnce(html,
+    '<label class="block text-xs font-semibold mb-1.5">${t("login_user")}</label>',
+    '<label class="block text-xs font-semibold mb-1.5">${state.lang === "th" ? "อีเมล" : "Email"}</label>',
+    'email label');
+  html=replaceOnce(html,
+    '<input id="login-username" type="text" required placeholder="${state.lang === "th" ? "เช่น aurex_creator" : "e.g. aurex_creator"}"',
+    '<input id="login-username" type="email" required placeholder="creator@example.com"',
+    'email input');
+  html=replaceOnce(html,
+    '<span>${t("login_btn")}</span>\n</button>\n</form>',
+    '<span>${t("login_btn")}</span>\n</button>\n<button id="btn-register-submit" type="button" class="w-full py-3 px-5 rounded-full border border-black/15 bg-white hover:bg-zinc-100 text-black font-bold text-sm transition">${state.lang === "th" ? "สร้างบัญชีใหม่" : "Create account"}</button>\n</form>',
+    'register button');
+
+  html=replaceOnce(html,
+`document.getElementById("login-form").addEventListener("submit", e => {
+e.preventDefault();
+if (passInput.value.length < 6) return;
+const uname = document.getElementById("login-username").value.trim() || "Creator";
+state.user.loggedIn = true;
+state.user.username = uname;
+if (!state.user.nickname) state.user.nickname = uname;
+const wasUnlocked = isAdminUnlocked();
+addVaultLog(isAdminUnlocked() ? "ADMIN_UNLOCK_LOGIN" : "SESSION_LOGIN", uname, passInput.value.length, "POST /api/v1/auth/session");
+saveState();
+if (!wasUnlocked && isAdminUnlocked()) {
+showToast(state.lang === "th" ? "ปลดล็อคแผงควบคุมแอดมินแล้ว!" : "Admin Panel unlocked!");
+}
+runLoadingSequence("profile");
+});`,
+`document.getElementById("login-form").addEventListener("submit", async e => {
+e.preventDefault();
+if (passInput.value.length < 6) return;
+const email = document.getElementById("login-username").value.trim();
+try {
+  const { data, error } = await aurexSupabase.auth.signInWithPassword({ email, password: passInput.value });
+  if (error) throw error;
+  await syncSupabaseUser(data.user);
+  addVaultLog("SUPABASE_LOGIN", email, 0, "Supabase Auth signInWithPassword");
+  showToast(state.lang === "th" ? (state.user.isAdmin ? "เข้าสู่ระบบผู้ดูแลแล้ว" : "เข้าสู่ระบบแล้ว") : "Signed in");
+  runLoadingSequence("profile");
+} catch (error) {
+  console.error("AUREX sign in:", error);
+  showToast(state.lang === "th" ? "เข้าสู่ระบบไม่สำเร็จ ตรวจสอบอีเมลและรหัสผ่าน" : "Sign in failed. Check your email and password.");
+}
+});`,
+    'Supabase sign in');
+
+  html=replaceOnce(html,
+    `}\n// Profile page\nconst avatarInput = document.getElementById("input-avatar-upload");`,
+    `}\nconst registerButton = document.getElementById("btn-register-submit");
+if (registerButton) {
+  registerButton.addEventListener("click", async () => {
+    const email = document.getElementById("login-username").value.trim();
+    const password = document.getElementById("login-password").value;
+    if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length < 6) {
+      showToast(state.lang === "th" ? "กรอกอีเมลให้ถูกต้องและรหัสผ่านอย่างน้อย 6 ตัว" : "Enter a valid email and a password of at least 6 characters.");
+      return;
+    }
+    registerButton.disabled = true;
+    try {
+      const { data, error } = await aurexSupabase.auth.signUp({ email, password, options: { data: { nickname: email.split("@")[0] } } });
+      if (error) throw error;
+      if (data.session && data.user) {
+        await syncSupabaseUser(data.user);
+        showToast(state.lang === "th" ? "สร้างบัญชีสำเร็จ" : "Account created");
+        runLoadingSequence("profile");
+      } else {
+        showToast(state.lang === "th" ? "สมัครแล้ว กรุณาตรวจสอบอีเมลเพื่อยืนยันบัญชี" : "Account created. Check your email to confirm it.");
+      }
+    } catch (error) {
+      console.error("AUREX sign up:", error);
+      showToast(state.lang === "th" ? "สมัครไม่สำเร็จ อีเมลอาจถูกใช้แล้ว" : "Sign up failed. The email may already be registered.");
+    } finally { registerButton.disabled = false; }
+  });
+}
+// Profile page
+const avatarInput = document.getElementById("input-avatar-upload");`,
+    'Supabase registration');
+
+  html=replaceOnce(html,
+    `logoutBtn.addEventListener("click", () => {
+state.user.loggedIn = false;
+saveState();
+navigate("home");
+showToast(state.lang === "th" ? "ออกจากระบบแล้ว" : "Signed out");
+});`,
+    `logoutBtn.addEventListener("click", async () => {
+try { await aurexSupabase.auth.signOut(); } catch (error) { console.error("AUREX sign out:", error); }
+await syncSupabaseUser(null);
+navigate("home");
+showToast(state.lang === "th" ? "ออกจากระบบแล้ว" : "Signed out");
+});`,
+    'Supabase sign out');
+
+  html=replaceOnce(html,
+    'const list = state.scripts.filter(s => !q || s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q));',
+    'const list = getAllScripts().filter(s => !q || s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q));',
+    'public Script Hub list');
+  html=replaceOnce(html,
+    '<input id="script-search-input" type="text" value="${escapeHtml(state.scriptSearch)}" placeholder="${t("scripts_search")}"\nclass="w-full pl-10 pr-4 py-2.5 rounded-full bg-white border border-black/15 text-sm focus:outline-none focus:ring-2 focus:ring-black" />\n</div>\n</div>\n<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">',
+    '<input id="script-search-input" type="text" value="${escapeHtml(state.scriptSearch)}" placeholder="${t("scripts_search")}"\nclass="w-full pl-10 pr-4 py-2.5 rounded-full bg-white border border-black/15 text-sm focus:outline-none focus:ring-2 focus:ring-black" />\n</div>\n<button id="btn-refresh-published" type="button" class="px-4 py-2.5 rounded-full bg-black text-white text-xs font-bold flex items-center justify-center gap-2 hover:bg-zinc-800 transition"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>${state.lang === "th" ? "รีเฟรช" : "Refresh"}</span></button>\n</div>\n<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">',
+    'Script Hub refresh control');
+  html=replaceOnce(html,
+    '<span class="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-bold border border-white/15 backdrop-blur-sm">${escapeHtml(s.version)}</span>\n<div class="absolute bottom-2 left-4 text-[10px] font-semibold uppercase tracking-wider text-white/80">${escapeHtml(s.category)}</div>',
+    '<span class="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-bold border border-white/15 backdrop-blur-sm">${escapeHtml(s.version)}</span>\n${s.isPublished ? \'<span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-[#facc15] text-black text-[10px] font-extrabold">PUBLIC</span>\' : ""}\n<div class="absolute bottom-2 left-4 text-[10px] font-semibold uppercase tracking-wider text-white/80">${escapeHtml(s.category)}</div>',
+    'public script badge');
+  html=replaceOnce(html,
+    '<p class="text-xs text-zinc-500 line-clamp-2 mb-4 flex-1">${escapeHtml(state.lang === "th" ? s.descTh : s.descEn)}</p>\n<div class="flex items-center gap-2">',
+    '<p class="text-xs text-zinc-500 line-clamp-2 mb-2">${escapeHtml(state.lang === "th" ? s.descTh : s.descEn)}</p>\n${s.isPublished ? \'<p class="text-[10px] text-zinc-400 mb-3">Published by \' + escapeHtml(s.author) + \'</p>\' : \'<div class="mb-3"></div>\'}\n<div class="flex items-center gap-2">',
+    'public script author');
+
+  html=replaceOnce(html,
+    'const searchEl = document.getElementById("script-search-input");\nif (searchEl) {',
+    'const refreshPublishedBtn = document.getElementById("btn-refresh-published");\nif (refreshPublishedBtn) refreshPublishedBtn.addEventListener("click", () => loadSharedScripts(true));\nconst searchEl = document.getElementById("script-search-input");\nif (searchEl) {',
+    'refresh shared Script Hub');
+  html=replaceCount(html,
+    'state.scripts.find(x => x.id === btn.getAttribute("data-id"))',
+    'getAllScripts().find(x => x.id === btn.getAttribute("data-id"))',2,
+    'shared script card actions');
+  html=replaceCount(html,
+    'state.scripts.find(x => x.id === activeModalScriptId)',
+    'getAllScripts().find(x => x.id === activeModalScriptId)',2,
+    'shared script modal actions');
+
+  const publishStart = 'admScriptForm.addEventListener("submit", e => {';
+  const publishEndMarker = '\n});\n}\nconst admUpdForm';
+  const publishStartAt = html.indexOf(publishStart);
+  const publishEndAt = html.indexOf(publishEndMarker, publishStartAt);
+  if (publishStartAt < 0 || publishEndAt < 0) fail('ไม่พบฟอร์มเผยแพร่สคริปต์เดิม');
+  const securePublishHandler = `admScriptForm.addEventListener("submit", async e => {
+e.preventDefault();
+if (!isAdminUnlocked()) { showToast(state.lang === "th" ? "เฉพาะผู้ดูแลระบบเท่านั้น" : "Admin access required"); return; }
+const name = document.getElementById("adm-script-name").value.trim();
+const cat = document.getElementById("adm-script-cat").value.trim() || "Utility";
+const ver = document.getElementById("adm-script-ver").value.trim() || "v1.0";
+const desc = document.getElementById("adm-script-desc").value.trim() || "Published via Admin Panel";
+const code = document.getElementById("adm-script-code").value.trim();
+if (!name || !code) return;
+const submitButton = admScriptForm.querySelector('button[type="submit"]');
+if (submitButton) { submitButton.disabled = true; submitButton.classList.add("opacity-60"); }
+try {
+  const { data: authData, error: authError } = await aurexSupabase.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user || !state.user.isAdmin) throw new Error("Admin session required");
+  const { data, error } = await aurexSupabase.from("published_scripts").insert({
+    name, category: cat, version: ver, banner: IMG_SCRIPT_BANNER,
+    description_th: desc, description_en: desc, code,
+    author: state.user.nickname || state.user.username || "AUREX Creator",
+    author_id: authData.user.id
+  }).select("id,name,category,version,banner,description_th,description_en,code,author,created_at").single();
+  if (error) throw error;
+  sharedScripts.unshift(mapPublishedScript(data));
+  state.notifications.unshift({ id: "n_" + Date.now(), titleTh: "สคริปต์ใหม่: " + name, titleEn: "New script: " + name, time: "Just now", unread: true });
+  addVaultLog("ADMIN_PUBLISH_SCRIPT", state.user.username || "admin", 0, "Supabase published_scripts INSERT");
+  saveState();
+  admScriptForm.reset();
+  showToast(state.lang === "th" ? "เผยแพร่แล้ว ทุกคนมองเห็นได้" : "Published. Everyone can now see it.");
+  render();
+} catch (error) {
+  console.error("AUREX publish script:", error);
+  showToast(state.lang === "th" ? "เผยแพร่ไม่สำเร็จ ตรวจสอบบัญชีแอดมินและการตั้งค่า Supabase" : "Publish failed. Check admin access and Supabase setup.");
+} finally {
+  if (submitButton) { submitButton.disabled = false; submitButton.classList.remove("opacity-60"); }
+}
+});`;
+  html = html.slice(0, publishStartAt) + securePublishHandler + html.slice(publishEndAt + '\n});'.length);
+  patches.push('Supabase publish form');
+
+  html=replaceOnce(html,
+    'render();\n</scr'+'ipt>\n</body>',
+    'render();\nloadSharedScripts();\nrefreshSupabaseAuth();\n</scr'+'ipt>\n</body>',
+    'startup data and auth loading');
+  return html;
+}
+function makeWrappedHtml(html){
+  const inner='<script>document.write(decodeURIComponent(escape(atob("'+encodeBase64Utf8(html)+'"))));</scr'+'ipt>';
+  return '<script>document.write(decodeURIComponent(escape(atob("'+encodeBase64Utf8(inner)+'"))));</scr'+'ipt>\n';
+}
+$('patch').addEventListener('click', async () => {
+  if (!sourceFile) return;
+  $('patch').disabled=true;
+  $('status').className='status';
+  $('status').textContent='กำลังตรวจสอบและติดตั้งระบบ...';
+  try {
+    const original=await sourceFile.text();
+    const decoded=unwrap(original);
+    const patched=patchHtml(decoded);
+    const output=makeWrappedHtml(patched);
+    const blob=new Blob([output],{type:'text/html;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download='index.supabase.html';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+    $('status').className='status ok';
+    $('status').textContent='สำเร็จ! ดาวน์โหลด index.supabase.html แล้ว\nขั้นต่อไป: รันไฟล์ SQL ใน Supabase ก่อน แล้วนำ index.supabase.html ไปแทน index.html เดิม';
+  } catch(error) {
+    console.error(error);
+    $('status').className='status err';
+    $('status').textContent=error.message || 'เกิดข้อผิดพลาดในการติดตั้ง';
+  } finally { $('patch').disabled=!sourceFile; }
+});
+</script>
+</body>
+</html>
