@@ -1,0 +1,17 @@
+{
+  "name": "aurex-hub",
+  "version": "1.0.0",
+  "description": "AUREX Hub - Dual Website Platform (Admin Dashboard + Public Hub) with Central Node.js REST API & SQLite Database",
+  "main": "backend/server.js",
+  "scripts": {
+    "start": "node backend/server.js",
+    "init-db": "node backend/init-db.js",
+    "dev": "node backend/server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^11.0.0"
+  }
+}
